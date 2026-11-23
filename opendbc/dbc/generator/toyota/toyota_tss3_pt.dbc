@@ -170,6 +170,21 @@ BO_ 1014 BSM: 8 XXX
  SG_ L_APPROACHING : 8|1@0+ (1,0) [0|1] "" XXX
  SG_ R_APPROACHING : 10|1@0+ (1,0) [0|1] "" XXX
 
+BO_ 1161 RSA1: 8 FCM
+ SG_ TSGN1 : 7|8@0+ (1,0) [0|255] "" XXX
+ SG_ TSGNGRY1 : 12|3@0+ (1,0) [0|7] "" XXX
+ SG_ TSGNHLT1 : 9|2@0+ (1,0) [0|3] "" XXX
+ SG_ SPDVAL1 : 23|8@0+ (1,0) [0|255] "" XXX
+ SG_ SPLSGN1 : 31|4@0+ (1,0) [0|15] "" XXX
+ SG_ SPLSGN2 : 27|4@0+ (1,0) [0|15] "" XXX
+ SG_ TSGN2 : 39|8@0+ (1,0) [0|255] "" XXX
+ SG_ TSGNGRY2 : 44|3@0+ (1,0) [0|7] "" XXX
+ SG_ TSGNHLT2 : 41|2@0+ (1,0) [0|3] "" XXX
+ SG_ SPDVAL2 : 55|8@0+ (1,0) [0|255] "" XXX
+ SG_ BZRRQ_P : 63|2@0+ (1,0) [0|3] "" XXX
+ SG_ BZRRQ_A : 61|2@0+ (1,0) [0|3] "" XXX
+ SG_ SYNCID1 : 59|4@0+ (1,0) [0|15] "" XXX
+
 BO_ 1310 READY_STATUS: 8 XXX
  SG_ READY_STATUS : 7|1@0+ (1,0) [0|1] "" XXX
 
@@ -212,6 +227,7 @@ VAL_ 959 GEAR 128 "P" 64 "R" 32 "N" 16 "D" ;
 VAL_ 1556 TURN_SIGNALS 3 "none" 2 "right" 1 "left";
 VAL_ 48 STEER_ANGLE_STATUS 1 "VALID";
 VAL_ 636 CRUISE_MODE 0 "UNSPECIFIED" 1 "ADAPTIVE" 2 "CONVENTIONAL";
+VAL_ 1161 TSGN1 36 "mph speed sign" 1 "km/h speed sign" 0 "none";
 VAL_ 138 LATERAL_REQUEST_ID 27 "Remote Parking" 25 "AP" 19 "PDA" 18 "SDG" 11 "LTA/LCA" 10 "Hands Off LTA" 4 "LDA" 1 "PCS" 0 "No Request";
 VAL_ 138 LONGITUDINAL_ALLOCATION_METHOD_UPPER 3 "Brake Only" 2 "Engine and Brake 2" 1 "Engine and Brake 1" 0 "Engine Only";
 CM_ SG_ 48 STEERING_WHEEL_TORQUE_FINE "Driver torque = STEERING_WHEEL_TORQUE_COARSE + STEERING_WHEEL_TORQUE_FINE";
@@ -221,6 +237,7 @@ CM_ SG_ 138 AUTHENTICATOR "Truncated 28-bit SecOC MAC";
 CM_ SG_ 138 PCS_BRAKE_REQUEST "Set only in the FRC's PCS braking requests";
 CM_ SG_ 636 CRUISE_MODE "Selected mode, independent of cruise-main and engagement. Zero observed during startup";
 CM_ SG_ 1454 FCW "PCS warning";
+CM_ SG_ 1161 SPDVAL1 "Displayed speed-limit value. Values 200-254 display an empty circle and 255 clears the limit";
 CM_ BO_ 1911 "Requests to the EPS-resident SecOC signer. HEADER 0x80-0xB0 | sequence nibble: fragment 0-3 of a 28-byte CONTROL_REQUEST, 0x07: arm (DATA_1 0xC9A801) or release (0xC9A800) openpilot's CONTROL_REQUEST";
 CM_ BO_ 1961 "Signer response with the SecOC trailer for the CONTROL_REQUEST with this SIGNER_SEQUENCE";
 CM_ SG_ 1042 LANE_LINE_1 "1 = recognized, 2 = missing, 4 = recognized while active";

@@ -207,7 +207,11 @@ class CarState(CarStateBase, CarStateExt):
 
   def update(self, can_parsers) -> tuple[structs.CarState, structs.CarStateSP]:
     if self.CP.flags & ToyotaFlags.TSS3:
-      return self.update_tss3(can_parsers), structs.CarStateSP()
+      ret = self.update_tss3(can_parsers)
+      ret_sp = structs.CarStateSP()
+      self.update_traffic_signals(can_parsers[Bus.cam])
+      ret_sp.speedLimit = self.calculate_speed_limit()
+      return ret, ret_sp
 
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
@@ -393,6 +397,7 @@ class CarState(CarStateBase, CarStateExt):
       ("CRUISE_STATUS", 1),
       ("LKAS_HUD", 1),
       ("PCS_HUD", 5),
+      ("RSA1", float('nan')),
     ]
     if CP.flags & ToyotaFlags.HAS_BSM:
       cam_messages.append(("BSM", 1))
