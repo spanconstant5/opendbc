@@ -363,9 +363,9 @@ typedef struct {
   uint32_t toyota_tss3_last_request_ts;
   uint8_t toyota_tss3_request[28];
   uint8_t toyota_tss3_request_seq[2];
-  uint8_t toyota_tss3_approved[8][28];
-  uint32_t toyota_tss3_approved_ts[8];
-  bool toyota_tss3_approved_valid[8];
+  uint8_t toyota_tss3_approved[4][28];
+  uint32_t toyota_tss3_approved_ts[4];
+  bool toyota_tss3_approved_valid[4];
   uint8_t toyota_tss3_approved_idx;
   uint8_t toyota_tss3_stock_08a[2][28];
   uint32_t toyota_tss3_stock_08a_ts[2];
