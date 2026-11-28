@@ -354,6 +354,28 @@ typedef struct {
   bool volkswagen_brake_pressure_detected;
   bool volkswagen_stock_aeb;
 
+  // Toyota TSS3 signer and CONTROL_REQUEST state. This must live in the
+  // per-copy state so redundant safety evaluation remains deterministic.
+  bool toyota_tss3_08a_active;
+  bool toyota_tss3_stock_pcs;
+  uint32_t toyota_tss3_08a_last_tx_ts;
+  uint8_t toyota_tss3_request_next_fragment;
+  uint32_t toyota_tss3_last_request_ts;
+  uint8_t toyota_tss3_request[28];
+  uint8_t toyota_tss3_request_seq[2];
+  uint8_t toyota_tss3_approved[8][28];
+  uint32_t toyota_tss3_approved_ts[8];
+  bool toyota_tss3_approved_valid[8];
+  uint8_t toyota_tss3_approved_idx;
+  uint8_t toyota_tss3_stock_08a[2][28];
+  uint32_t toyota_tss3_stock_08a_ts[2];
+  uint32_t toyota_tss3_stock_08a_last_ts;
+  uint8_t toyota_tss3_stock_08a_idx;
+  uint8_t toyota_tss3_stock_08a_cnt;
+  uint8_t toyota_tss3_stock_0fe[32];
+  uint32_t toyota_tss3_stock_0fe_ts;
+  bool toyota_tss3_stock_0fe_valid;
+
   // sunnypilot
   int gas_interceptor_prev;
 
@@ -361,13 +383,13 @@ typedef struct {
   ButtonState mads_button_press;
   MADSState m_mads_state;
   bool controls_allowed_lateral;
-  bool heartbeat_engaged_mads;                 // MADS enabled, passed in heartbeat USB command
-  uint32_t heartbeat_engaged_mads_mismatches;  // count of mismatches between heartbeat_engaged_mads and controls_allowed_lateral
+  bool heartbeat_engaged_mads;
+  uint32_t heartbeat_engaged_mads_mismatches;
 
   // zoompilot
-  bool mazda_acc_armed;               // live cruise arming from PEDALS, both longitudinal modes (carstate mrcc_armed_raw)
-  uint32_t mazda_engage_btn_frames;   // CRZ_BTNS frames since the last SET/RES press
-  uint32_t mazda_main_off_samples;    // PEDALS samples with both cruise bits low
+  bool mazda_acc_armed;
+  uint32_t mazda_engage_btn_frames;
+  uint32_t mazda_main_off_samples;
 } SafetyState;
 
 typedef struct {
@@ -412,6 +434,8 @@ typedef struct {
   bool toyota_alt_brake;
   bool toyota_stock_longitudinal;
   bool toyota_lta;
+  bool toyota_tss3;
+  bool toyota_tss3_rx_bus_2;
   int toyota_dbc_eps_torque_factor;   // conversion factor for STEER_TORQUE_EPS in %: see dbc file
 
   bool volkswagen_longitudinal;
