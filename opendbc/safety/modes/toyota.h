@@ -119,7 +119,10 @@
 #define TOYOTA_TSS3_08A_TIMEOUT_US 100000U
 #define TOYOTA_TSS3_08A_LEN 28U  // without the SecOC trailer
 #define TOYOTA_TSS3_FRAGMENT_LEN 7U
-#define TOYOTA_TSS3_APPROVED_LEN 8U
+// 0x08A runs at 40 Hz (one frame per 25 ms); 4 slots cover the full
+// TOYOTA_TSS3_08A_TIMEOUT_US (100 ms) approval window. A signer round-trip
+// that exceeds that window fails closed (the signed frame is blocked).
+#define TOYOTA_TSS3_APPROVED_LEN 4U
 #define TOYOTA_TSS3_STOCK_08A_HISTORY 2U
 #define TOYOTA_TSS3_0FE_TIMEOUT_US 100000U
 
