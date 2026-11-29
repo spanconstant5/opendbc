@@ -11,7 +11,7 @@ from opendbc.car.toyota.interface import CarInterface
 from opendbc.car.toyota.radar_interface import TSS3_DIST_INVALID, TSS3_GEOMETRY_MSGS, TSS3_SLOTS, RadarInterface
 from opendbc.sunnypilot.car.toyota.icbm import create_tss3_cruise_button_command
 from opendbc.car.toyota.toyotacan import toyota_checksum
-from opendbc.car.toyota.tss3 import SIGNER_MAX_PENDING, SIGNER_TIMEOUT_NS, TSS3_AUX_BUS, TSS3_CHASSIS_BUS, TSS3_SOURCE_BUS, \
+from opendbc.car.toyota.tss3 import PROBE_INTERVAL_NS, SIGNER_MAX_PENDING, SIGNER_TIMEOUT_NS, TSS3_AUX_BUS, TSS3_CHASSIS_BUS, TSS3_SOURCE_BUS, \
                                     SignerTransport
 from opendbc.car.toyota.values import CAR, DBC, CarControllerParams, ToyotaFlags, ToyotaSafetyFlags, FW_QUERY_CONFIG, \
                                                   PLATFORM_CODE_ECUS, FUZZY_EXCLUDED_PLATFORMS, get_platform_codes
@@ -666,24 +666,44 @@ class TestToyotaTSS3SignerTransport(unittest.TestCase):
     self.t += 10 * MS
     return sends
 
-  def test_probe_health_timeout_and_recovery(self):
+  def test_probe_tolerates_one_miss_then_times_out(self):
+    # A good probe marks the signer available.
     CS = signer_state()
     self.assertFalse(self.signer.available)
     self.signer.probe(CS, 1.0, self.t)
     self.signer.receive(signer_state([signer_response(1)]), False, self.t + 20 * MS)
     self.assertTrue(self.signer.available)
 
+    # One unanswered probe must NOT drop availability: a single dropped/late response would
+    # otherwise gate re-engagement for a whole probe cycle (the "Signer Unavailable" flash
+    # and ~1 s re-engage lockout at disengage).
     self.t += 1_000 * MS
-    self.assertTrue(signer_requests(self.signer.probe(CS, 1.0, self.t)))
+    self.signer.probe(CS, 2.0, self.t)
+    self.signer.receive(CS, False, self.t + SIGNER_TIMEOUT_NS + 1)
+    self.assertTrue(self.signer.available)
+
+    # A second consecutive miss does drop it.
+    self.t += 1_000 * MS
+    self.signer.probe(CS, 3.0, self.t)
     self.signer.receive(CS, False, self.t + SIGNER_TIMEOUT_NS + 1)
     self.assertFalse(self.signer.available)
-    self.signer.receive(signer_state([signer_response(2)]), False, self.t + SIGNER_TIMEOUT_NS + 2)
-    self.assertFalse(self.signer.available)
 
+    # A good probe brings it back and clears the miss count.
     self.t += 1_000 * MS
-    self.signer.probe(CS, 1.0, self.t)
-    self.signer.receive(signer_state([signer_response(3)]), False, self.t + 20 * MS)
+    self.signer.probe(CS, 4.0, self.t)
+    self.signer.receive(signer_state([signer_response(4)]), False, self.t + 20 * MS)
     self.assertTrue(self.signer.available)
+
+  def test_probe_if_due_cadence(self):
+    CS = signer_state()
+    # Probes immediately on the first disengaged frame so availability is confirmed fast.
+    self.assertTrue(signer_requests(self.signer.probe_if_due(CS, 1.0, self.t)))
+    # Not again while that probe is still in flight.
+    self.assertEqual(self.signer.probe_if_due(CS, 1.0, self.t + 50 * MS), [])
+    self.signer.receive(signer_state([signer_response(1)]), False, self.t + 60 * MS)
+    # Not again until the probe interval elapses, then it is due.
+    self.assertEqual(self.signer.probe_if_due(CS, 1.0, self.t + 150 * MS), [])
+    self.assertTrue(signer_requests(self.signer.probe_if_due(CS, 1.0, self.t + PROBE_INTERVAL_NS)))
 
   def test_probe_result_is_not_published_on_engagement(self):
     self.signer.probe(signer_state(), 1.0, self.t)
