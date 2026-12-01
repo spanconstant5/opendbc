@@ -11,8 +11,8 @@ from opendbc.car.toyota.interface import CarInterface
 from opendbc.car.toyota.radar_interface import TSS3_DIST_INVALID, TSS3_GEOMETRY_MSGS, TSS3_SLOTS, RadarInterface
 from opendbc.sunnypilot.car.toyota.icbm import create_tss3_cruise_button_command
 from opendbc.car.toyota.toyotacan import toyota_checksum
-from opendbc.car.toyota.tss3 import PROBE_INTERVAL_NS, SIGNER_MAX_PENDING, SIGNER_TIMEOUT_NS, TSS3_AUX_BUS, TSS3_CHASSIS_BUS, TSS3_SOURCE_BUS, \
-                                    SignerTransport
+from opendbc.car.toyota.tss3 import DISENGAGED_HEALTH_LEASE_NS, PROBE_INTERVAL_NS, PROBE_MISS_LIMIT, SIGNER_MAX_PENDING, SIGNER_TIMEOUT_NS, \
+                                    TSS3_AUX_BUS, TSS3_CHASSIS_BUS, TSS3_SOURCE_BUS, SignerTransport
 from opendbc.car.toyota.values import CAR, DBC, CarControllerParams, ToyotaFlags, ToyotaSafetyFlags, FW_QUERY_CONFIG, \
                                                   PLATFORM_CODE_ECUS, FUZZY_EXCLUDED_PLATFORMS, get_platform_codes
 from opendbc.testing import fuzzy_test, parameterized_class
@@ -704,6 +704,37 @@ class TestToyotaTSS3SignerTransport(unittest.TestCase):
     # Not again until the probe interval elapses, then it is due.
     self.assertEqual(self.signer.probe_if_due(CS, 1.0, self.t + 150 * MS), [])
     self.assertTrue(signer_requests(self.signer.probe_if_due(CS, 1.0, self.t + PROBE_INTERVAL_NS)))
+
+  def test_active_health_lease_allows_immediate_reengagement(self):
+    # Establish health with a real active request/response, like the final frame before cancel/brake.
+    self.step()
+    self.step(signer_state([signer_response(1)]))
+    self.assertTrue(self.signer.available)
+
+    # The first two disengaged probes may be rejected/lost while stock control resumes. They
+    # must not create a no-entry cooldown during the immediate RES window.
+    disengaged = signer_state()
+    for _ in range(PROBE_MISS_LIMIT):
+      self.signer.probe(disengaged, 1.0, self.t)
+      self.signer.receive(disengaged, False, self.t + SIGNER_TIMEOUT_NS + 1)
+      self.t += PROBE_INTERVAL_NS
+    self.assertTrue(self.signer.available)
+
+    # After the lease, persistent probe failure is real unavailable state and still blocks entry.
+    self.t = self.signer.last_active_response_ns + DISENGAGED_HEALTH_LEASE_NS + 1
+    self.signer.probe(disengaged, 1.0, self.t)
+    self.signer.receive(disengaged, False, self.t + SIGNER_TIMEOUT_NS + 1)
+    self.assertFalse(self.signer.available)
+
+  def test_bad_probe_status_obeys_active_health_lease(self):
+    self.step()
+    self.step(signer_state([signer_response(1)]))
+    self.assertTrue(self.signer.available)
+
+    self.signer.probe(signer_state(), 1.0, self.t)
+    rejected = signer_response(self.signer.probe_sequence, status=1)
+    self.signer.receive(signer_state([rejected]), False, self.t + 20 * MS)
+    self.assertTrue(self.signer.available)
 
   def test_probe_result_is_not_published_on_engagement(self):
     self.signer.probe(signer_state(), 1.0, self.t)
