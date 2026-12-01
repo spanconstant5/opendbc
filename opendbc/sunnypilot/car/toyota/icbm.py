@@ -2,7 +2,7 @@
 
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.can_definitions import CanData
-from opendbc.car.toyota.tss3 import TSS3_SOURCE_BUS
+from opendbc.car.toyota.tss3 import TSS3_CHASSIS_BUS
 from opendbc.sunnypilot.car.intelligent_cruise_button_management_interface_base import IntelligentCruiseButtonManagementInterfaceBase
 
 SendButtonState = structs.IntelligentCruiseButtonManagement.SendButtonState
@@ -31,7 +31,7 @@ def create_tss3_cruise_button_command(stock: bytes, send_button: SendButtonState
   else:
     dat[4] |= 0x80   # SET_BUTTON
     dat[7] &= 0xBF  # SET_BUTTON_MIRROR_N
-  return CanData(CRUISE_BUTTONS_ADDRESS, bytes(dat), TSS3_SOURCE_BUS)
+  return CanData(CRUISE_BUTTONS_ADDRESS, bytes(dat), TSS3_CHASSIS_BUS)
 
 
 class IntelligentCruiseButtonManagementInterface(IntelligentCruiseButtonManagementInterfaceBase):

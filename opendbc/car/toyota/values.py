@@ -71,6 +71,7 @@ class ToyotaSafetyFlags(IntFlag):
   SECOC = (8 << 8)
   TSS3 = (16 << 8)
   TSS3_RX_BUS_2 = (32 << 8)
+  TSS3_CRUISE_BUTTONS = (64 << 8)
 
 
 class ToyotaFlags(IntFlag):

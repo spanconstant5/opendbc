@@ -10,7 +10,7 @@ from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.toyota import toyotacan
 from opendbc.car.toyota.values import CAR, NO_STOP_TIMER_CAR, TSS2_CAR, \
                                         CarControllerParams, ToyotaFlags
-from opendbc.car.toyota.tss3 import TSS3_CHASSIS_BUS, TSS3_SOURCE_BUS, SignerTransport
+from opendbc.car.toyota.tss3 import TSS3_CHASSIS_BUS, SignerTransport
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.can import CANPacker
 
@@ -95,7 +95,8 @@ class CarController(CarControllerBase, GasInterceptorCarController, IntelligentC
     self.secoc_prev_reset_counter = 0
 
     if self.CP.flags & ToyotaFlags.TSS3:
-      control_bus = TSS3_SOURCE_BUS if self.CP.carFingerprint == CAR.TOYOTA_COROLLA_TSS3 else TSS3_CHASSIS_BUS
+      control_bus = TSS3_CHASSIS_BUS
+      self.tss3_control_bus = control_bus
       self.signer = SignerTransport(self.packer, stock_longitudinal=not self.CP.openpilotLongitudinalControl,
                                     signer_bus=control_bus, publication_bus=control_bus)
       # Vehicle model used for lateral limiting
@@ -129,7 +130,7 @@ class CarController(CarControllerBase, GasInterceptorCarController, IntelligentC
     CS.tss3_signer_available = self.signer.available
 
     if CC.cruiseControl.cancel:
-      can_sends.append(toyotacan.create_tss3_brake_cancel_command(self.packer, CS.tss3_brake_module, TSS3_SOURCE_BUS))
+      can_sends.append(toyotacan.create_tss3_brake_cancel_command(self.packer, CS.tss3_brake_module, self.tss3_control_bus))
 
     can_sends.extend(IntelligentCruiseButtonManagementInterface.update(self, CS, CC_SP, self.frame))
 

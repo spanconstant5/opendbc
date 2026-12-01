@@ -369,7 +369,7 @@ class CarState(CarStateBase, CarStateExt):
 
   @staticmethod
   def get_can_parsers_tss3(CP):
-    pt_bus = TSS3_SOURCE_BUS if CP.carFingerprint == CAR.TOYOTA_COROLLA_TSS3 else TSS3_CHASSIS_BUS
+    pt_bus = TSS3_CHASSIS_BUS
     signer_bus = pt_bus
     pt_messages = [
       ("STEER_ANGLE_SENSOR", 100),
