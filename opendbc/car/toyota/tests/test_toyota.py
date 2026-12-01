@@ -322,7 +322,7 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
     msgs = TSS3_MSGS | {int(k[1:], 16): v for k, v in frames.items()}  # e.g. x08A=b"..."
     msgs[0x0AA] = (6767 + round(speed_ms * 360)).to_bytes(2, "big") * 4
     for _ in range(iterations):
-      packets = [CanData(address, data, tss3_bus(address))
+      packets = [CanData(address, data, TSS3_SOURCE_BUS if self.car_model == CAR.TOYOTA_COROLLA_TSS3 else tss3_bus(address))
                  for address, data in msgs.items()] + list(extra)
       state, _ = ci.update([(self.can_t, packets)])
       self.can_t += 10 * MS
@@ -341,10 +341,9 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
       self.assertEqual((CP.openpilotLongitudinalControl, CP.autoResumeSng), (alpha_long, alpha_long))
       self.assertEqual(bool(CP.safetyConfigs[0].safetyParam & ToyotaSafetyFlags.STOCK_LONGITUDINAL), not alpha_long)
       self.assertTrue(CP.safetyConfigs[0].safetyParam & ToyotaSafetyFlags.TSS3)
-      self.assertFalse(CP.safetyConfigs[0].safetyParam & ToyotaSafetyFlags.TSS3_RX_BUS_2)
-      self.assertEqual(bool(CP.safetyConfigs[0].safetyParam & ToyotaSafetyFlags.TSS3_CRUISE_BUTTONS),
+      self.assertEqual(bool(CP.safetyConfigs[0].safetyParam & ToyotaSafetyFlags.TSS3_RX_BUS_2),
                        self.car_model == CAR.TOYOTA_COROLLA_TSS3)
-      expected_control_bus = TSS3_CHASSIS_BUS
+      expected_control_bus = TSS3_SOURCE_BUS if self.car_model == CAR.TOYOTA_COROLLA_TSS3 else TSS3_CHASSIS_BUS
       self.assertEqual((self.ci.CC.signer.signer_bus, self.ci.CC.signer.publication_bus),
                        (expected_control_bus, expected_control_bus))
       self.assertEqual(bool(CP.flags & ToyotaFlags.HAS_BSM), self.car_model != CAR.TOYOTA_COROLLA_TSS3)
@@ -354,7 +353,7 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
     self.assertTrue(self.params(alpha_long=False, is_release=True).dashcamOnly)
 
   def test_carstate(self):
-    pt_bus = TSS3_CHASSIS_BUS
+    pt_bus = TSS3_SOURCE_BUS if self.car_model == CAR.TOYOTA_COROLLA_TSS3 else TSS3_CHASSIS_BUS
     self.assertEqual((self.ci.can_parsers[Bus.pt].bus, self.ci.can_parsers[Bus.cam].bus), (pt_bus, TSS3_SOURCE_BUS))
     self.assertEqual((self.ci.can_parsers[Bus.loopback].bus, self.ci.can_parsers[Bus.adas].bus),
                      (pt_bus + 192, pt_bus + 192))
@@ -442,7 +441,7 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
     for alpha_long in (False, True):
       with self.subTest(alpha_long=alpha_long):
         self.ci = self.interface(alpha_long)
-        control_bus = TSS3_CHASSIS_BUS
+        control_bus = TSS3_SOURCE_BUS if self.car_model == CAR.TOYOTA_COROLLA_TSS3 else TSS3_CHASSIS_BUS
         self.update(speed_ms=10.0)
         self.assertTrue(any(address == 0x777 and bus == control_bus for address, _, bus in self.apply(tss3_control())[1]))
 
@@ -485,7 +484,7 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
     self.assertFalse(self.update(x030=bytes(eps)).canValid)
 
   def test_signer_state_from_can(self):
-    pt_bus = TSS3_CHASSIS_BUS
+    pt_bus = TSS3_SOURCE_BUS if self.car_model == CAR.TOYOTA_COROLLA_TSS3 else TSS3_CHASSIS_BUS
     self.update(extra=[CanData(0x7A9, bytes.fromhex("c90500fa12345678"), pt_bus),
                        CanData(0x777, b"\xb5" + bytes(7), pt_bus + 192),
                        CanData(0x08A, TSS3_MSGS[0x08A], pt_bus + 192)], iterations=1)
@@ -558,7 +557,7 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
   def test_cancel_and_hud(self):
     self.update(x412=bytes.fromhex("1000002200ee9307"))
     _, sends = self.apply(tss3_control(cancel=True))
-    assert (0x101, bytes.fromhex("8800000100000093"), TSS3_CHASSIS_BUS) in sends
+    assert (0x101, bytes.fromhex("8800000100000093"), TSS3_SOURCE_BUS) in sends
     assert (0x412, bytes.fromhex("1000002200ee9307"), TSS3_CHASSIS_BUS) in sends
 
     # 5 Hz, and immediately on alert edges
@@ -599,7 +598,7 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
     )
     for signal, button_type in buttons:
       with self.subTest(signal=signal):
-        _, pressed, _ = packer.make_can_msg("CRUISE_BUTTONS", TSS3_CHASSIS_BUS, {signal: 1})
+        _, pressed, _ = packer.make_can_msg("CRUISE_BUTTONS", TSS3_SOURCE_BUS, {signal: 1})
         state = self.update(iterations=1, x0FE=pressed)
         self.assertEqual([(e.type, e.pressed) for e in state.buttonEvents], [(button_type, True)])
         state = self.update(iterations=1, x0FE=TSS3_MSGS[0x0FE])
@@ -622,7 +621,7 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
         expected[set_byte] |= set_mask
         expected[clear_byte] &= ~clear_mask
         self.assertEqual(create_tss3_cruise_button_command(TSS3_MSGS[0x0FE], button),
-                         CanData(0x0FE, bytes(expected), TSS3_CHASSIS_BUS))
+                         CanData(0x0FE, bytes(expected), TSS3_SOURCE_BUS))
 
         cc_sp = structs.CarControlSP()
         cc_sp.intelligentCruiseButtonManagement.sendButton = button
@@ -630,7 +629,7 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
         for _ in range(6):
           actuators, sends = self.apply(tss3_control(), cc_sp)
           sent.extend(msg for msg in sends if msg[0] == 0x0FE)
-        self.assertIn(CanData(0x0FE, bytes(expected), TSS3_CHASSIS_BUS), sent)
+        self.assertIn(CanData(0x0FE, bytes(expected), TSS3_SOURCE_BUS), sent)
         self.assertEqual(actuators.accel, 0.0)
 
   def test_corolla_icbm_yields_to_physical_button(self):
@@ -639,7 +638,7 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
 
     self.ci = self.interface(alpha_long=False)
     packer = CANPacker(DBC[self.car_model][Bus.pt])
-    _, physical_res, _ = packer.make_can_msg("CRUISE_BUTTONS", TSS3_CHASSIS_BUS,
+    _, physical_res, _ = packer.make_can_msg("CRUISE_BUTTONS", TSS3_SOURCE_BUS,
                                              {"RES_BUTTON": 1, "RES_BUTTON_MIRROR_N": 0})
     physical_res = bytes(a | b for a, b in zip(TSS3_MSGS[0x0FE], physical_res, strict=True))
     physical_res = bytearray(physical_res)
