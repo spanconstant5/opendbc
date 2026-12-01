@@ -36,6 +36,10 @@ PROBE_INTERVAL_NS = 200_000_000
 # A single unanswered probe (a dropped CAN frame, a late response) is not proof the signer
 # stopped answering; require consecutive misses before reporting it unavailable.
 PROBE_MISS_LIMIT = 2
+# A recently working active signer remains trusted briefly across a user disengagement.
+# Disengaged probes can be rejected while the relay and stock 0x08A path are settling;
+# they must not create a false no-entry cooldown before an immediate RES re-engagement.
+DISENGAGED_HEALTH_LEASE_NS = 1_000_000_000
 
 
 def target_angle_deg_to_raw(angle_deg: float) -> int:
@@ -75,6 +79,15 @@ class SignerTransport:
     self.probe_sequence: int | None = None
     self.last_probe_ns = 0
     self.probe_misses = 0
+    self.last_active_response_ns = 0
+
+  def _active_health_lease_valid(self, now_ns: int) -> bool:
+    return self.last_active_response_ns != 0 and now_ns - self.last_active_response_ns <= DISENGAGED_HEALTH_LEASE_NS
+
+  def _record_probe_miss(self, now_ns: int) -> None:
+    self.probe_misses += 1
+    if self.probe_misses >= PROBE_MISS_LIMIT and not self._active_health_lease_valid(now_ns):
+      self.available = False
 
   def _release(self, sends: list[CanData], reason: str | None = None) -> None:
     if reason is not None:
@@ -105,10 +118,13 @@ class SignerTransport:
       if response["SERVICE_ID"] != SIGNER_SID or int(response["SIGNER_SEQUENCE_INVERTED"]) != seq ^ 0xFF:
         continue
       if seq == self.probe_sequence:
-        self.available = response["STATUS"] == 0 and now_ns - self.last_probe_ns <= SIGNER_TIMEOUT_NS
+        probe_ok = response["STATUS"] == 0 and now_ns - self.last_probe_ns <= SIGNER_TIMEOUT_NS
         self.probe_sequence = None
-        if self.available:
+        if probe_ok:
+          self.available = True
           self.probe_misses = 0
+        else:
+          self._record_probe_miss(now_ns)
         continue
       if seq not in self.pending:
         continue
@@ -130,6 +146,7 @@ class SignerTransport:
         request.trailer = {s: response[s] for s in ("MSG_CNT_LOWER", "RESET_FLAG", "AUTHENTICATOR")}
         self.available = True
         self.probe_misses = 0
+        self.last_active_response_ns = now_ns
 
     if not enabled or not CS.out.canValid:
       self._release(sends)
@@ -142,15 +159,14 @@ class SignerTransport:
       self.available = False
       self.probe_sequence = None
       self.probe_misses = 0
+      self.last_active_response_ns = 0
     elif self.probe_sequence is not None and now_ns - self.last_probe_ns > SIGNER_TIMEOUT_NS:
       # the probe went unanswered within the timeout; tolerate a single miss so one dropped
       # frame does not gate re-engagement for a whole probe cycle. The old 1 Hz probe flipped
       # the signer to unavailable on the first miss and only recovered ~1 s later, which showed
       # as a "Signer Unavailable" red alert and a ~1 s re-engage lockout at every disengage.
-      self.probe_misses += 1
       self.probe_sequence = None
-      if self.probe_misses >= PROBE_MISS_LIMIT:
-        self.available = False
+      self._record_probe_miss(now_ns)
     return sends
 
   def probe(self, CS, angle_deg: float, now_ns: int) -> list[CanData]:
