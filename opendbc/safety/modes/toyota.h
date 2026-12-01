@@ -45,9 +45,12 @@
        .disable_static_blocking = true},   /* CONTROL_REQUEST */               \
       {0x08A, 2, 32, .check_relay = false,                                     \
        .disable_static_blocking = true},   /* Corolla CONTROL_REQUEST */       \
+      {0x0FE, 0, 32, .check_relay = false,                                     \
+       .disable_static_blocking = true},   /* cruise buttons */                \
       {0x0FE, 2, 32, .check_relay = false,                                     \
        .disable_static_blocking = true},   /* Corolla cruise buttons */        \
       {0x412, 0, 8, .check_relay = true},  /* LKAS_HUD */                      \
+      {0x101, 0, 8, .check_relay = false}, /* BRAKE_MODULE cancel */           \
       {0x101, 2, 8, .check_relay = false}, /* BRAKE_MODULE cancel */
 
 #define TOYOTA_COMMON_RX_CHECKS(lta)                                                                                                       \
@@ -86,9 +89,9 @@
                {0},                                                            \
                {0}}},
 
-#define TOYOTA_TSS3_COROLLA_RX_CHECKS                                          \
-  TOYOTA_TSS3_RX_CHECKS(2)                                                     \
-  {.msg = {{0x0FE, 2, 32, 30U, .ignore_checksum = true,                        \
+#define TOYOTA_TSS3_CRUISE_RX_CHECKS(rx_bus)                                   \
+  TOYOTA_TSS3_RX_CHECKS(rx_bus)                                                \
+  {.msg = {{0x0FE, (rx_bus), 32, 30U, .ignore_checksum = true,                 \
             .ignore_counter = true, .ignore_quality_flag = true},              \
            {0},                                                                \
            {0}}},
@@ -128,6 +131,7 @@
 
 #define toyota_tss3 safety_setup.toyota_tss3
 #define toyota_tss3_rx_bus_2 safety_setup.toyota_tss3_rx_bus_2
+#define toyota_tss3_cruise_buttons safety_setup.toyota_tss3_cruise_buttons
 #define toyota_tss3_08a_active safety.toyota_tss3_08a_active
 #define toyota_tss3_stock_pcs safety.toyota_tss3_stock_pcs
 #define toyota_tss3_08a_last_tx_ts safety.toyota_tss3_08a_last_tx_ts
@@ -213,8 +217,8 @@ static void toyota_rx_hook(const CANPacket_t *msg) {
     }
 
     // Retain the latest neutral OEM button frame so ICBM can change only a
-    // RES/SET bit and its inverted mirror on the Corolla bus-2 topology.
-    if (toyota_tss3_rx_bus_2 && msg_matches(msg, 0xFEU, 2U, 32U)) {
+    // RES/SET bit and its inverted mirror on the selected chassis topology.
+    if (toyota_tss3_cruise_buttons && msg_matches(msg, 0xFEU, tss3_rx_bus, 32U)) {
       for (uint8_t i = 0U; i < 32U; i++) {
         toyota_tss3_stock_0fe[i] = msg->data[i];
       }
@@ -466,8 +470,8 @@ static bool toyota_tss3_publish_approved(const CANPacket_t *msg, uint32_t now) {
 }
 
 static bool toyota_tss3_cruise_buttons_valid(const CANPacket_t *msg, uint32_t now) {
-  bool valid = toyota_tss3_rx_bus_2 && safety_setup.toyota_stock_longitudinal &&
-               safety.controls_allowed && msg->fd && toyota_tss3_stock_0fe_valid &&
+  bool valid = safety_setup.toyota_stock_longitudinal && safety.controls_allowed &&
+               msg->fd && toyota_tss3_stock_0fe_valid &&
                (safety_get_ts_elapsed(now, toyota_tss3_stock_0fe_ts) <= TOYOTA_TSS3_0FE_TIMEOUT_US);
 
   const bool stock_neutral =
@@ -521,15 +525,13 @@ static bool toyota_tss3_tx_hook(const CANPacket_t *msg, const LongitudinalLimits
     }
   }
 
-  // signer requests: four fragments of the unsigned CONTROL_REQUEST. Corolla's
-  // EPS remains on bus 2 when the relay opens; the other TSS3 harnesses use 0.
+  // signer requests: four fragments of the unsigned CONTROL_REQUEST.
   if ((msg->addr == 0x777U) && ((msg->bus == 0U) || (msg->bus == 2U))) {
     const uint8_t signer_bus = toyota_tss3_rx_bus_2 ? 2U : 0U;
     tx = (msg->bus == signer_bus) && toyota_tss3_request_fragment(msg, long_limits, now);
   }
 
-  // CONTROL_REQUEST with the SecOC trailer from the signer. Corolla's
-  // repinned control path is bus 2; the other TSS3 harnesses use bus 0.
+  // CONTROL_REQUEST with the SecOC trailer from the signer.
   if ((msg->addr == 0x8AU) && ((msg->bus == 0U) || (msg->bus == 2U))) {
     const uint8_t publication_bus = toyota_tss3_rx_bus_2 ? 2U : 0U;
     tx = (msg->bus == publication_bus) && toyota_tss3_08a_active && msg->fd &&
@@ -542,13 +544,15 @@ static bool toyota_tss3_tx_hook(const CANPacket_t *msg, const LongitudinalLimits
     }
   }
 
-  if (msg_matches(msg, 0xFEU, 2U, 32U)) {
-    tx = toyota_tss3_cruise_buttons_valid(msg, now);
+  if ((msg->addr == 0xFEU) && ((msg->bus == 0U) || (msg->bus == 2U))) {
+    const uint8_t cruise_bus = toyota_tss3_rx_bus_2 ? 2U : 0U;
+    tx = (msg->bus == cruise_bus) && toyota_tss3_cruise_buttons_valid(msg, now);
   }
 
   // BRAKE_MODULE with only BRAKE_PRESSED set cancels stock cruise
-  if (msg_matches(msg, 0x101U, 2U)) {
-    tx = (toyota_compute_checksum(msg) == toyota_get_checksum(msg)) && (msg->data[0] == 0x88U) &&
+  if ((msg->addr == 0x101U) && ((msg->bus == 0U) || (msg->bus == 2U))) {
+    const uint8_t brake_bus = toyota_tss3_rx_bus_2 ? 2U : 0U;
+    tx = (msg->bus == brake_bus) && (toyota_compute_checksum(msg) == toyota_get_checksum(msg)) && (msg->data[0] == 0x88U) &&
          (msg->data[2] == 0U) && (msg->data[4] == 0U) && (msg->data[5] == 0U) && (msg->data[6] == 0U);
   }
 
@@ -806,6 +810,8 @@ static safety_config toyota_init(uint16_t param) {
   toyota_tss3 = GET_FLAG(param, TOYOTA_PARAM_TSS3);
   const uint32_t TOYOTA_PARAM_TSS3_RX_BUS_2 = 32UL << TOYOTA_PARAM_OFFSET;
   toyota_tss3_rx_bus_2 = toyota_tss3 && GET_FLAG(param, TOYOTA_PARAM_TSS3_RX_BUS_2);
+  const uint32_t TOYOTA_PARAM_TSS3_CRUISE_BUTTONS = 64UL << TOYOTA_PARAM_OFFSET;
+  toyota_tss3_cruise_buttons = toyota_tss3 && GET_FLAG(param, TOYOTA_PARAM_TSS3_CRUISE_BUTTONS);
 #endif
 
   safety_setup.toyota_alt_brake = GET_FLAG(param, TOYOTA_PARAM_ALT_BRAKE);
@@ -853,10 +859,13 @@ static safety_config toyota_init(uint16_t param) {
 
   if (toyota_tss3) {
     static const RxCheck toyota_tss3_rx_checks_bus_0[] = {TOYOTA_TSS3_RX_CHECKS(0)};
-    static const RxCheck toyota_tss3_rx_checks_bus_2[] = {TOYOTA_TSS3_COROLLA_RX_CHECKS};
+    static const RxCheck toyota_tss3_cruise_rx_checks_bus_0[] = {TOYOTA_TSS3_CRUISE_RX_CHECKS(0)};
+    static const RxCheck toyota_tss3_cruise_rx_checks_bus_2[] = {TOYOTA_TSS3_CRUISE_RX_CHECKS(2)};
 
     if (toyota_tss3_rx_bus_2) {
-      SET_RX_CHECKS(toyota_tss3_rx_checks_bus_2, ret);
+      SET_RX_CHECKS(toyota_tss3_cruise_rx_checks_bus_2, ret);
+    } else if (toyota_tss3_cruise_buttons) {
+      SET_RX_CHECKS(toyota_tss3_cruise_rx_checks_bus_0, ret);
     } else {
       SET_RX_CHECKS(toyota_tss3_rx_checks_bus_0, ret);
     }
