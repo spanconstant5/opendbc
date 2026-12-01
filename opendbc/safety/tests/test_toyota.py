@@ -624,7 +624,7 @@ class TestToyotaTss3Safety(Tss3SafetyHelpers, common.CarSafetyTest, common.Angle
   SAFETY_MODEL = CarParams.SafetyModel.toyota
   SAFETY_PARAM = EPS_SCALE[CAR.TOYOTA_CAMRY_TSS3] | ToyotaSafetyFlags.TSS3
 
-  TX_MSGS = [[0x777, 1], [0x777, 0], [0x08A, 0], [0x101, 0], [0x412, 0]]
+  TX_MSGS = [[0x777, 1], [0x777, 0], [0x08A, 0], [0x101, 2], [0x412, 0]]
   RELAY_MALFUNCTION_ADDRS = {0: (0x08A, 0x412)}
   FWD_BLACKLISTED_ADDRS = {2: [0x08A, 0x412]}
 
@@ -860,24 +860,24 @@ class TestToyotaTss3Safety(Tss3SafetyHelpers, common.CarSafetyTest, common.Angle
     self.assertEqual(self.safety.safety_fwd_hook(2, 0x08A), 0)
 
   def test_brake_cancel(self):
-    _, cancel_data, _ = fix_toyota_checksum((0x101, bytes((0x88, 0, 0, 0, 0, 0, 0, 0)), 0))
-    self.assertTrue(self._tx(libsafety_py.make_CANPacket(0x101, 0, cancel_data)))
+    _, cancel_data, _ = fix_toyota_checksum((0x101, bytes((0x88, 0, 0, 0, 0, 0, 0, 0)), 2))
+    self.assertTrue(self._tx(libsafety_py.make_CANPacket(0x101, 2, cancel_data)))
 
     brake_off = bytearray(cancel_data)
     brake_off[0] &= ~0x08
     _, brake_off, _ = fix_toyota_checksum((0x101, bytes(brake_off), 2))
-    self.assertFalse(self._tx(libsafety_py.make_CANPacket(0x101, 0, brake_off)))
+    self.assertFalse(self._tx(libsafety_py.make_CANPacket(0x101, 2, brake_off)))
 
     bad_checksum = bytearray(cancel_data)
     bad_checksum[-1] ^= 1
-    self.assertFalse(self._tx(libsafety_py.make_CANPacket(0x101, 0, bytes(bad_checksum))))
+    self.assertFalse(self._tx(libsafety_py.make_CANPacket(0x101, 2, bytes(bad_checksum))))
 
     # bytes 1 and 3 carry the car's state, the others must stay clear
     for index in range(1, 7):
       data = bytearray(cancel_data)
       data[index] ^= 1
       _, data, _ = fix_toyota_checksum((0x101, bytes(data), 2))
-      self.assertEqual(self._tx(libsafety_py.make_CANPacket(0x101, 0, data)), index in (1, 3), index)
+      self.assertEqual(self._tx(libsafety_py.make_CANPacket(0x101, 2, data)), index in (1, 3), index)
 
   def test_brake_cancel_from_recorded_state(self):
     # BRAKE_MODULE frames recorded on a Camry, released and pressed
@@ -885,7 +885,7 @@ class TestToyotaTss3Safety(Tss3SafetyHelpers, common.CarSafetyTest, common.Angle
       with self.subTest(frame=frame):
         parser = CANParser(TSS3_DBC, [("BRAKE_MODULE", float("nan"))], 0)
         parser.update([(0, [(0x101, bytes.fromhex(frame), 0)])])
-        address, dat, bus = toyotacan.create_tss3_brake_cancel_command(TSS3_PACKER, dict(parser.vl["BRAKE_MODULE"]), 0)
+        address, dat, bus = toyotacan.create_tss3_brake_cancel_command(TSS3_PACKER, dict(parser.vl["BRAKE_MODULE"]), 2)
         self.assertTrue(self._tx(libsafety_py.make_CANPacket(address, bus, dat)))
 
   def test_lkas_hud_classic_can_only(self):
@@ -991,27 +991,13 @@ class TestToyotaTss3SafetyStockLongitudinal(Tss3SafetyHelpers, common.SafetyTest
       self.assertTrue(self._request(request))
       self.assertTrue(self._publish(request))
 
-  def test_icbm_uses_normal_chassis_bus(self):
-    safety_param = self.SAFETY_PARAM | ToyotaSafetyFlags.TSS3_CRUISE_BUTTONS
-    self.safety.set_safety_hooks(CarParams.SafetyModel.toyota, safety_param)
-    self.safety.init_tests()
-    self.safety.set_controls_allowed(True)
-    self.assertTrue(self._rx(tss3_cruise_buttons_msg(TSS3_CRUISE_BUTTONS, bus=0)))
-
-    res = bytearray(TSS3_CRUISE_BUTTONS)
-    res[3] |= 0x80
-    res[6] &= 0x7F
-    self.assertTrue(self._tx(tss3_cruise_buttons_msg(bytes(res), bus=0)))
-    self.assertFalse(self._tx(tss3_cruise_buttons_msg(bytes(res), bus=2)))
-
 
 class TestToyotaTss3SafetyBus2Rx(common.SafetyTestBase):
 
   DBC = TSS3_DBC
   SAFETY_MODEL = CarParams.SafetyModel.toyota
   SAFETY_PARAM = (EPS_SCALE[CAR.TOYOTA_COROLLA_TSS3] | ToyotaSafetyFlags.TSS3 |
-                  ToyotaSafetyFlags.TSS3_RX_BUS_2 | ToyotaSafetyFlags.TSS3_CRUISE_BUTTONS |
-                  ToyotaSafetyFlags.STOCK_LONGITUDINAL)
+                  ToyotaSafetyFlags.TSS3_RX_BUS_2 | ToyotaSafetyFlags.STOCK_LONGITUDINAL)
 
   def _required_rx(self, bus: int):
     return [

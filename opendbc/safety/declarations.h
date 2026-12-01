@@ -437,7 +437,6 @@ typedef struct {
   bool toyota_lta;
   bool toyota_tss3;
   bool toyota_tss3_rx_bus_2;
-  bool toyota_tss3_cruise_buttons;
   int toyota_dbc_eps_torque_factor;   // conversion factor for STEER_TORQUE_EPS in %: see dbc file
 
   bool volkswagen_longitudinal;
