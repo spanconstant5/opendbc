@@ -124,6 +124,12 @@ class CarController(CarControllerBase, GasInterceptorCarController, IntelligentC
     self.accel = float(np.clip(actuators.accel, self.params.ACCEL_MIN, self.params.ACCEL_MAX)) if long_active else 0.0
 
     can_sends.extend(self.signer.send(CS, enabled, lat_active, self.last_angle, long_active, self.accel, now_nanos))
+    # A SET (2) or RES (3) press is the driver asking to re-engage. Force an immediate
+    # probe so the signer's availability reflects this moment rather than the last
+    # 200 ms probe cycle: if healthy, the fresh response lands in ~20 ms and signerUnavailable
+    # clears in time for the engagement eval. If unhealthy, NO_ENTRY still fires.
+    if CS.tss3_cruise_button in (2, 3):
+      self.signer.request_immediate_probe()
     if not CC.enabled:
       can_sends.extend(self.signer.probe_if_due(CS, self.last_angle, now_nanos))
     CS.tss3_signer_available = self.signer.available
