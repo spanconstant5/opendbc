@@ -85,13 +85,20 @@ class SignerTransport:
     return self.last_active_response_ns != 0 and now_ns - self.last_active_response_ns <= DISENGAGED_HEALTH_LEASE_NS
 
   def _record_probe_miss(self, now_ns: int) -> None:
+    was_available = self.available
     self.probe_misses += 1
-    if self.probe_misses >= PROBE_MISS_LIMIT and not self._active_health_lease_valid(now_ns):
+    lease_valid = self._active_health_lease_valid(now_ns)
+    if self.probe_misses >= PROBE_MISS_LIMIT and not lease_valid:
       self.available = False
+    if was_available and not self.available:
+      carlog.info(f"Toyota TSS3 signer unavailable: {self.probe_misses} probe miss(es), lease_valid={lease_valid}")
 
-  def _release(self, sends: list[CanData], reason: str | None = None) -> None:
+  def _release(self, sends: list[CanData], reason: str | None = None, level: str = "error") -> None:
     if reason is not None:
-      carlog.error(f"Toyota TSS3 signer transport restart: {reason}")
+      # Normal intentional handoffs (brake/cancel/steering takeover) make panda reject the
+      # queued publication; that path releases with level="info" so a routine disengagement
+      # does not write an ERROR line. Real faults (signer_timeout) stay at error level.
+      getattr(carlog, level)(f"Toyota TSS3 signer transport restart: {reason}")
     if self.active:
       sends.append(toyotacan.create_tss3_signer_arm(self.packer, TSS3_AUX_BUS, False))
     self.active = False
@@ -110,20 +117,25 @@ class SignerTransport:
       # Panda forwards the FRC's CONTROL_REQUEST again, re-arm with the next
       # signed request. A queued publication is normally rejected when the
       # driver disengages with brake/gas/cancel; that is a safety transition,
-      # not evidence that the EPS signer stopped answering.
-      self._release(sends, "control_request_rejected")
+      # not evidence that the EPS signer stopped answering, so log it at info.
+      self._release(sends, "control_request_rejected", level="info")
 
     for response in CS.tss3_signer_responses:
       seq = int(response["SIGNER_SEQUENCE"])
       if response["SERVICE_ID"] != SIGNER_SID or int(response["SIGNER_SEQUENCE_INVERTED"]) != seq ^ 0xFF:
         continue
       if seq == self.probe_sequence:
-        probe_ok = response["STATUS"] == 0 and now_ns - self.last_probe_ns <= SIGNER_TIMEOUT_NS
+        latency_ns = now_ns - self.last_probe_ns
+        probe_ok = response["STATUS"] == 0 and latency_ns <= SIGNER_TIMEOUT_NS
         self.probe_sequence = None
         if probe_ok:
+          was_available = self.available
           self.available = True
           self.probe_misses = 0
+          if not was_available:
+            carlog.info(f"Toyota TSS3 signer available: probe seq={seq} status=0 latency_ms={latency_ns // 1_000_000}")
         else:
+          carlog.info(f"Toyota TSS3 signer probe miss: seq={seq} status={int(response['STATUS'])} latency_ms={latency_ns // 1_000_000}")
           self._record_probe_miss(now_ns)
         continue
       if seq not in self.pending:
@@ -138,24 +150,32 @@ class SignerTransport:
 
       request = self.pending[seq]
       if response["STATUS"] != 0:
-        carlog.warning(f"Toyota TSS3 signer status {int(response['STATUS'])}")
+        carlog.warning(f"Toyota TSS3 signer status {int(response['STATUS'])} seq={seq}")
         del self.pending[seq]
       elif now_ns - request.queued_ns > SIGNER_TIMEOUT_NS:
+        carlog.info(f"Toyota TSS3 signer response late: seq={seq} latency_ms={(now_ns - request.queued_ns) // 1_000_000}")
         del self.pending[seq]
       else:
         request.trailer = {s: response[s] for s in ("MSG_CNT_LOWER", "RESET_FLAG", "AUTHENTICATOR")}
+        was_available = self.available
         self.available = True
         self.probe_misses = 0
         self.last_active_response_ns = now_ns
+        if not was_available:
+          carlog.info(f"Toyota TSS3 signer available: active response seq={seq}")
 
     if not enabled or not CS.out.canValid:
       self._release(sends)
       self.next_request_sequence = 0
     elif self.started_ns and now_ns - (self.last_publish_ns or self.started_ns) > SIGNER_TIMEOUT_NS:
+      # _release already logs "signer_timeout" at error level; this also flips availability to
+      # False so the next CarState frame fires signerLost (IMMEDIATE_DISABLE) if actively controlling.
       self._release(sends, "signer_timeout")
       self.available = False
 
     if not CS.out.canValid:
+      if self.available:
+        carlog.info("Toyota TSS3 signer unavailable: CAN not valid")
       self.available = False
       self.probe_sequence = None
       self.probe_misses = 0
