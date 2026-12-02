@@ -80,6 +80,7 @@ class SignerTransport:
     self.last_probe_ns = 0
     self.probe_misses = 0
     self.last_active_response_ns = 0
+    self._force_next_probe = False
 
   def _active_health_lease_valid(self, now_ns: int) -> bool:
     return self.last_active_response_ns != 0 and now_ns - self.last_active_response_ns <= DISENGAGED_HEALTH_LEASE_NS
@@ -106,6 +107,11 @@ class SignerTransport:
     self.started_ns = 0
     self.last_publish_ns = 0
     self.last_publish_sequence = None
+    # On an intentional driver handoff (control_request_rejected), reset the probe-miss
+    # counter so the next probe cycle starts from a clean slate. A real signer_timeout or
+    # canValid=False fault keeps its accumulated miss count so re-engagement isn't masked.
+    if reason == "control_request_rejected":
+      self.probe_misses = 0
 
   def receive(self, CS, enabled: bool, now_ns: int) -> list[CanData]:
     """Process the signer responses and panda rejections from this frame's CAN."""
@@ -201,10 +207,23 @@ class SignerTransport:
     self.last_probe_ns = now_ns
     return toyotacan.create_tss3_signer_requests(self.packer, self.signer_bus, self.probe_sequence, application)
 
+  def request_immediate_probe(self) -> None:
+    """Let the next probe_if_due() bypass the interval throttle.
+
+    Carcontroller calls this on a RES/SET button press so the signer's availability
+    tracks this moment instead of a stale value from the last 200 ms probe cycle.
+    The gate is still fail-closed: if the forced probe does not come back healthy,
+    signerUnavailable remains True and NO_ENTRY correctly blocks engagement.
+    """
+    self._force_next_probe = True
+
   def probe_if_due(self, CS, angle_deg: float, now_ns: int) -> list[CanData]:
     """Probe on the first disengaged frame and every PROBE_INTERVAL_NS after, at most one in flight."""
     if self.probe_sequence is not None:
       return []
+    if self._force_next_probe:
+      self._force_next_probe = False
+      return self.probe(CS, angle_deg, now_ns)
     if self.last_probe_ns and now_ns - self.last_probe_ns < PROBE_INTERVAL_NS:
       return []
     return self.probe(CS, angle_deg, now_ns)
