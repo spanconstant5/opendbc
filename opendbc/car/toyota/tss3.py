@@ -81,6 +81,15 @@ class SignerTransport:
     self.probe_misses = 0
     self.last_active_response_ns = 0
     self._force_next_probe = False
+    # Probe-evidence counters. _responses_total ticks on every validly-framed SIGNER_RESPONSE
+    # received (any sequence, probe or active), regardless of whether we matched it to a
+    # pending request. On probe TX we snapshot it into _probe_tx_resp_baseline, and on probe
+    # timeout we log the delta so a post-hoc replay can distinguish "EPS stayed silent"
+    # (delta=0) from "EPS replied but we didn't match it" (delta>0).
+    self._responses_total = 0
+    self._probe_tx_resp_baseline = 0
+    self._probes_sent_total = 0
+    self._last_unavail_ns = 0
 
   def _active_health_lease_valid(self, now_ns: int) -> bool:
     return self.last_active_response_ns != 0 and now_ns - self.last_active_response_ns <= DISENGAGED_HEALTH_LEASE_NS
@@ -92,7 +101,8 @@ class SignerTransport:
     if self.probe_misses >= PROBE_MISS_LIMIT and not lease_valid:
       self.available = False
     if was_available and not self.available:
-      carlog.info(f"Toyota TSS3 signer unavailable: {self.probe_misses} probe miss(es), lease_valid={lease_valid}")
+      self._last_unavail_ns = now_ns
+      carlog.info(f"Toyota TSS3 signer unavailable: {self.probe_misses} probe miss(es), lease_valid={lease_valid}, probes_sent_total={self._probes_sent_total}")
 
   def _release(self, sends: list[CanData], reason: str | None = None, level: str = "error") -> None:
     if reason is not None:
@@ -130,6 +140,10 @@ class SignerTransport:
       seq = int(response["SIGNER_SEQUENCE"])
       if response["SERVICE_ID"] != SIGNER_SID or int(response["SIGNER_SEQUENCE_INVERTED"]) != seq ^ 0xFF:
         continue
+      # Count every validly-framed signer response for probe-evidence purposes, not just
+      # ones we matched. Lets us tell post-hoc whether the EPS was silent during a probe
+      # timeout (delta=0) or spoke but with an unexpected sequence (delta>0).
+      self._responses_total += 1
       if seq == self.probe_sequence:
         latency_ns = now_ns - self.last_probe_ns
         probe_ok = response["STATUS"] == 0 and latency_ns <= SIGNER_TIMEOUT_NS
@@ -139,9 +153,11 @@ class SignerTransport:
           self.available = True
           self.probe_misses = 0
           if not was_available:
-            carlog.info(f"Toyota TSS3 signer available: probe seq={seq} status=0 latency_ms={latency_ns // 1_000_000}")
+            unavail_ms = (now_ns - self._last_unavail_ns) // 1_000_000 if self._last_unavail_ns else 0
+            carlog.info(f"Toyota TSS3 signer available: probe seq={seq} status=0 latency_ms={latency_ns // 1_000_000} unavail_dwell_ms={unavail_ms}")
         else:
-          carlog.info(f"Toyota TSS3 signer probe miss: seq={seq} status={int(response['STATUS'])} latency_ms={latency_ns // 1_000_000}")
+          responses_in_window = self._responses_total - self._probe_tx_resp_baseline
+          carlog.info(f"Toyota TSS3 signer probe miss: seq={seq} status={int(response['STATUS'])} latency_ms={latency_ns // 1_000_000} responses_in_window={responses_in_window}")
           self._record_probe_miss(now_ns)
         continue
       if seq not in self.pending:
@@ -168,7 +184,8 @@ class SignerTransport:
         self.probe_misses = 0
         self.last_active_response_ns = now_ns
         if not was_available:
-          carlog.info(f"Toyota TSS3 signer available: active response seq={seq}")
+          unavail_ms = (now_ns - self._last_unavail_ns) // 1_000_000 if self._last_unavail_ns else 0
+          carlog.info(f"Toyota TSS3 signer available: active response seq={seq} unavail_dwell_ms={unavail_ms}")
 
     if not enabled or not CS.out.canValid:
       self._release(sends)
@@ -191,6 +208,13 @@ class SignerTransport:
       # frame does not gate re-engagement for a whole probe cycle. The old 1 Hz probe flipped
       # the signer to unavailable on the first miss and only recovered ~1 s later, which showed
       # as a "Signer Unavailable" red alert and a ~1 s re-engage lockout at every disengage.
+      # Probe-evidence: log the timeout with the number of validly-framed signer responses
+      # we observed while this probe was in flight. delta=0 proves the EPS was silent across
+      # the whole SIGNER_TIMEOUT_NS window; delta>0 proves the EPS was talking but to someone
+      # else or with a sequence we did not expect, which rules out a wire/bus-level drop.
+      responses_in_window = self._responses_total - self._probe_tx_resp_baseline
+      elapsed_ms = (now_ns - self.last_probe_ns) // 1_000_000
+      carlog.info(f"Toyota TSS3 signer probe timeout: seq={self.probe_sequence} elapsed_ms={elapsed_ms} responses_in_window={responses_in_window} canValid={CS.out.canValid}")
       self.probe_sequence = None
       self._record_probe_miss(now_ns)
     return sends
@@ -205,6 +229,10 @@ class SignerTransport:
     self.probe_sequence = self.next_signer_sequence
     self.next_signer_sequence = self.probe_sequence % SIGNER_SEQUENCE_MAX + 1
     self.last_probe_ns = now_ns
+    # Snapshot the running response counter here so a later probe timeout can log
+    # exactly how many signer responses we saw while this probe was in flight.
+    self._probe_tx_resp_baseline = self._responses_total
+    self._probes_sent_total += 1
     return toyotacan.create_tss3_signer_requests(self.packer, self.signer_bus, self.probe_sequence, application)
 
   def request_immediate_probe(self) -> None:
