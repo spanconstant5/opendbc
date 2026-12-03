@@ -33,9 +33,10 @@ CONTROL_REQUEST_TIMEOUT_NS = 100_000_000
 # probe instead. Probe several times a second (not the old 1 Hz) so availability tracks reality
 # and a re-engagement is not gated for ~1 s by a slow or dropped probe response.
 PROBE_INTERVAL_NS = 200_000_000
-# A single unanswered probe (a dropped CAN frame, a late response) is not proof the signer
-# stopped answering; require consecutive misses before reporting it unavailable.
-PROBE_MISS_LIMIT = 2
+# Disengaged probes are diagnostic and can recover an unavailable signer. The EPS is often
+# deliberately silent while stock control owns the request path, so a missing probe is not
+# evidence that a signer which was already proven healthy has failed. Active request timeouts,
+# an explicit signer error, invalid CAN, and process/ignition restart still clear availability.
 
 
 def target_angle_deg_to_raw(angle_deg: float) -> int:
@@ -75,6 +76,7 @@ class SignerTransport:
     self.probe_sequence: int | None = None
     self.last_probe_ns = 0
     self.probe_misses = 0
+    self.immediate_probe_requested = False
 
   def _release(self, sends: list[CanData], reason: str | None = None) -> None:
     if reason is not None:
@@ -142,15 +144,13 @@ class SignerTransport:
       self.available = False
       self.probe_sequence = None
       self.probe_misses = 0
+      self.immediate_probe_requested = False
     elif self.probe_sequence is not None and now_ns - self.last_probe_ns > SIGNER_TIMEOUT_NS:
-      # the probe went unanswered within the timeout; tolerate a single miss so one dropped
-      # frame does not gate re-engagement for a whole probe cycle. The old 1 Hz probe flipped
-      # the signer to unavailable on the first miss and only recovered ~1 s later, which showed
-      # as a "Signer Unavailable" red alert and a ~1 s re-engage lockout at every disengage.
+      # Do not demote a signer which was proven healthy by active signed traffic. Captures from
+      # this EPS show that responses are reliable while control is active but commonly absent
+      # while disengaged. Treat the latter as diagnostic silence, not an active signer loss.
       self.probe_misses += 1
       self.probe_sequence = None
-      if self.probe_misses >= PROBE_MISS_LIMIT:
-        self.available = False
     return sends
 
   def probe(self, CS, angle_deg: float, now_ns: int) -> list[CanData]:
@@ -169,9 +169,14 @@ class SignerTransport:
     """Probe on the first disengaged frame and every PROBE_INTERVAL_NS after, at most one in flight."""
     if self.probe_sequence is not None:
       return []
-    if self.last_probe_ns and now_ns - self.last_probe_ns < PROBE_INTERVAL_NS:
+    if not self.immediate_probe_requested and self.last_probe_ns and now_ns - self.last_probe_ns < PROBE_INTERVAL_NS:
       return []
+    self.immediate_probe_requested = False
     return self.probe(CS, angle_deg, now_ns)
+
+  def request_immediate_probe(self) -> None:
+    """Ask the next disengaged controller cycle to probe, normally after RES/SET."""
+    self.immediate_probe_requested = True
 
   def _publish_ready(self, now_ns: int) -> bool:
     request = next(iter(self.pending.values()), None)
