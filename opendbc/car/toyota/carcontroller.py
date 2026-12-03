@@ -133,6 +133,11 @@ class CarController(CarControllerBase, GasInterceptorCarController, IntelligentC
     if not CC.enabled:
       can_sends.extend(self.signer.probe_if_due(CS, self.last_angle, now_nanos))
     CS.tss3_signer_available = self.signer.available
+    # CarState publishes this on the following cycle. Unlike CC.enabled, this
+    # records whether this controller cycle actually expected signed 0x08A
+    # traffic, so selfdrived can distinguish a real active signer loss from a
+    # driver handoff while control state is still catching up.
+    CS.tss3_signer_control_active = enabled and CS.out.canValid
 
     if CC.cruiseControl.cancel:
       can_sends.append(toyotacan.create_tss3_brake_cancel_command(self.packer, CS.tss3_brake_module, TSS3_SOURCE_BUS))
