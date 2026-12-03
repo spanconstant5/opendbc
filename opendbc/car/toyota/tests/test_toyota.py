@@ -458,6 +458,18 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
         self.update(speed_ms=10.0)
         self.assertTrue(any(address == 0x777 and bus == control_bus for address, _, bus in self.apply(tss3_control())[1]))
 
+  def test_signer_control_active_tracks_previous_controller_cycle(self):
+    state = self.update(speed_ms=10.0)
+    self.assertFalse(state.signerControlActive)
+
+    self.apply(tss3_control())
+    state = self.update(speed_ms=10.0)
+    self.assertTrue(state.signerControlActive)
+
+    self.apply(tss3_control(enabled=False))
+    state = self.update(speed_ms=10.0)
+    self.assertFalse(state.signerControlActive)
+
   def test_eps_status(self):
     # recorded with 1.57 Nm of driver torque, and at startup with angle control inhibited
     override = bytes.fromhex("0f0000001501207d10001000230001d7020d0000002301d2000000005c6941f3")
