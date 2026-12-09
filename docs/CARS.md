@@ -363,8 +363,7 @@
 |Toyota|RAV4 Prime 2024-25|All|[Not compatible](#can-bus-security)|
 |Toyota|Sequoia 2023-25|All|[Not compatible](#can-bus-security)|
 |Toyota|Sienna 2018-20|All|[Upstream](#upstream)|
-|Toyota|Sienna 2021-23|All|[Custom](#secoc-cars-with-recoverable-keys)|
-|Toyota|Sienna 2024-25|All|[Not compatible](#can-bus-security)|
+|Toyota|Sienna 2021-26|All|[Custom](#secoc-cars-with-recoverable-keys)|
 |Toyota|Tundra 2022-25|All|[Not compatible](#can-bus-security)|
 |Toyota|Venza 2021-25|All|[Not compatible](#can-bus-security)|
 |Toyota|Yaris (Non-US only) 2020, 2023|All|[Custom](#secoc-cars-with-recoverable-keys)|

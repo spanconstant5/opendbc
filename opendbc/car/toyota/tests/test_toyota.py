@@ -14,7 +14,7 @@ from opendbc.car.toyota.toyotacan import toyota_checksum
 from opendbc.car.toyota.tss3 import PROBE_INTERVAL_NS, SIGNER_MAX_PENDING, SIGNER_TIMEOUT_NS, TSS3_AUX_BUS, TSS3_CHASSIS_BUS, TSS3_SOURCE_BUS, \
                                     SignerTransport
 from opendbc.car.toyota.values import CAR, DBC, CarControllerParams, ToyotaFlags, ToyotaSafetyFlags, FW_QUERY_CONFIG, \
-                                                  PLATFORM_CODE_ECUS, FUZZY_EXCLUDED_PLATFORMS, get_platform_codes
+                                                  PLATFORM_CODE_ECUS, FUZZY_EXCLUDED_PLATFORMS, get_platform_codes, match_fw_to_car_fuzzy
 from opendbc.testing import fuzzy_test, parameterized_class
 
 Ecu = CarParams.Ecu
@@ -119,9 +119,9 @@ class TestToyotaInterfaces(unittest.TestCase):
   def test_tss2_dbc(self):
     # We make some assumptions about TSS2 platforms,
     # like looking up certain signals only in this DBC
-    for car_model, dbc in DBC.items():
+    for car_model in CAR:
       if car_model.config.flags & ToyotaFlags.TSS2 and not (car_model.config.flags & ToyotaFlags.SECOC):
-        assert dbc[Bus.pt] == "toyota_nodsu_pt_generated"
+        assert DBC[car_model][Bus.pt] == "toyota_nodsu_pt_generated"
 
   def test_tss3_dbc(self):
     # TSS3 has its own CarState, CarController, and radar paths, which only read the TSS3 DBCs
@@ -285,7 +285,7 @@ class TestToyotaFingerprint(unittest.TestCase):
                                         subAddress=0 if sub_addr is None else sub_addr))
 
       CP = CarParams(carFw=car_fw)
-      matches = FW_QUERY_CONFIG.match_fw_to_car_fuzzy(build_fw_dict(CP.carFw), CP.carVin, FW_VERSIONS)
+      matches = match_fw_to_car_fuzzy(build_fw_dict(CP.carFw), CP.carVin, FW_VERSIONS)
       if len(matches) == 1:
         assert list(matches)[0] == platform
       else:
