@@ -23,11 +23,7 @@ def _create_radar_can_parser(CP):
     RADAR_A_MSGS = list(range(0x210, 0x220))
     RADAR_B_MSGS = list(range(0x220, 0x230))
 
-  msg_a_n = len(RADAR_A_MSGS)
-  msg_b_n = len(RADAR_B_MSGS)
-  messages = list(zip(RADAR_A_MSGS + RADAR_B_MSGS, [20] * (msg_a_n + msg_b_n), strict=True))
-
-  messages.append(('STATUS_MSG', 10))
+  messages = [(addr, 20) for addr in RADAR_A_MSGS + RADAR_B_MSGS] + [('STATUS_MSG', 10)]
 
   return CANParser(DBC[CP.carFingerprint][Bus.radar], messages, 1)
 
@@ -49,37 +45,21 @@ class RadarInterface(RadarInterfaceBase):
       self.trigger_msg = self.RADAR_B_MSGS[-1]
 
     self.rcp = None if CP.radarUnavailable else _create_radar_can_parser(CP)
-    self.updated_messages = set()
 
-  def update(self, can_strings):
-    if self.rcp is None:
-      return super().update(None)
-
-    vls = self.rcp.update(can_strings)
-    self.updated_messages.update(vls)
-
-    if self.trigger_msg not in self.updated_messages:
-      return None
-
-    rr = self._update(self.updated_messages)
-    self.updated_messages.clear()
-
-    return rr
-
-  def _update(self, updated_messages):
+  def _update(self, rcp, updated_messages):
     ret = RadarData()
-    if not self.rcp.can_valid:
+    if not rcp.can_valid:
       ret.errors.canError = True
 
     if self.CP.flags & ToyotaFlags.TSS3:
-      self._update_tss3_points(updated_messages, ret.errors.canError)
+      self._update_tss3_points(rcp, updated_messages, ret.errors.canError)
     else:
-      if self.rcp.vl['STATUS_MSG']['RADAR_STATUS'] != 1 or self.rcp.vl['STATUS_MSG']['RADAR_PRE_FAULT'] != 0:
+      if rcp.vl['STATUS_MSG']['RADAR_STATUS'] != 1 or rcp.vl['STATUS_MSG']['RADAR_PRE_FAULT'] != 0:
         ret.errors.radarUnavailableTemporary = True
 
       for ii in sorted(updated_messages):
         if ii in self.RADAR_A_MSGS:
-          cpt = self.rcp.vl[ii]
+          cpt = rcp.vl[ii]
 
           if cpt['LONG_DIST'] >= 255 or cpt['NEW_TRACK']:
             self.valid_cnt[ii] = 0    # reset counter
@@ -88,7 +68,7 @@ class RadarInterface(RadarInterfaceBase):
           else:
             self.valid_cnt[ii] = max(self.valid_cnt[ii] - 1, 0)
 
-          score = self.rcp.vl[ii+16]['SCORE']
+          score = rcp.vl[ii+16]['SCORE']
           # print ii, self.valid_cnt[ii], score, cpt['VALID'], cpt['LONG_DIST'], cpt['LAT_DIST']
 
           # radar point only valid if it's a valid measurement and score is above 50
@@ -107,7 +87,7 @@ class RadarInterface(RadarInterfaceBase):
     ret.points = list(self.pts.values())
     return ret
 
-  def _update_tss3_points(self, updated_messages, can_error):
+  def _update_tss3_points(self, rcp, updated_messages, can_error):
     if can_error:
       self.pts.clear()
       return
@@ -116,7 +96,7 @@ class RadarInterface(RadarInterfaceBase):
       # lifecycle flags only apply to the cycle they were received in
       if motion_addr not in updated_messages:
         continue
-      geometry, motion = self.rcp.vl[geometry_addr], self.rcp.vl[motion_addr]
+      geometry, motion = rcp.vl[geometry_addr], rcp.vl[motion_addr]
       for slot in range(TSS3_SLOTS):
         key = bank * TSS3_SLOTS + slot
         new, ended = motion[f'NEW_TRACK_{slot}'], motion[f'TRACK_ENDED_{slot}']
