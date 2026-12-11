@@ -355,25 +355,27 @@ typedef struct {
 
   // Toyota TSS3 signer and CONTROL_REQUEST state. This must live in the
   // per-copy state so redundant safety evaluation remains deterministic.
-  bool toyota_tss3_08a_active;
-  bool toyota_tss3_stock_pcs;
-  uint32_t toyota_tss3_08a_last_tx_ts;
-  uint8_t toyota_tss3_request_next_fragment;
-  uint32_t toyota_tss3_last_request_ts;
+  // Byte fields first, 32-bit fields last, so the block packs without internal
+  // padding: both SafetyCopy instances must fit the 2 KiB MPU region.
   uint8_t toyota_tss3_request[28];
-  uint8_t toyota_tss3_request_seq[2];
   uint8_t toyota_tss3_approved[8][28];
-  uint32_t toyota_tss3_approved_ts[8];
-  bool toyota_tss3_approved_valid[8];
-  uint8_t toyota_tss3_approved_idx;
   uint8_t toyota_tss3_stock_08a[2][28];
-  uint32_t toyota_tss3_stock_08a_ts[2];
-  uint32_t toyota_tss3_stock_08a_last_ts;
+  uint8_t toyota_tss3_stock_0fe[32];
+  uint8_t toyota_tss3_request_seq[2];
+  uint8_t toyota_tss3_request_next_fragment;
+  uint8_t toyota_tss3_approved_idx;
   uint8_t toyota_tss3_stock_08a_idx;
   uint8_t toyota_tss3_stock_08a_cnt;
-  uint8_t toyota_tss3_stock_0fe[32];
-  uint32_t toyota_tss3_stock_0fe_ts;
+  bool toyota_tss3_08a_active;
+  bool toyota_tss3_stock_pcs;
+  uint8_t toyota_tss3_approved_valid;  // bit j set = toyota_tss3_approved[j] not yet published
   bool toyota_tss3_stock_0fe_valid;
+  uint32_t toyota_tss3_08a_last_tx_ts;
+  uint32_t toyota_tss3_last_request_ts;
+  uint32_t toyota_tss3_approved_ts[8];
+  uint32_t toyota_tss3_stock_08a_ts[2];
+  uint32_t toyota_tss3_stock_08a_last_ts;
+  uint32_t toyota_tss3_stock_0fe_ts;
 
   // sunnypilot
   int gas_interceptor_prev;
