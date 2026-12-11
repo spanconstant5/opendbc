@@ -782,6 +782,18 @@ class TestToyotaTss3Safety(Tss3SafetyHelpers, common.CarSafetyTest, common.Angle
     self.assertTrue(self._publish(request))
     self.assertFalse(self._publish(request))
 
+  def test_approval_ring(self):
+    # every slot of the approval ring publishes once and in any order, the oldest approvals are overwritten
+    requests = [self._application(request_sequence=i + 1) for i in range(10)]
+    self.assertEqual(len(set(requests)), len(requests))
+    for i, request in enumerate(requests):
+      self.safety.set_timer(i * 1_000)
+      self.assertTrue(self._request(request))
+    for request in reversed(requests[2:]):
+      self.assertTrue(self._publish(request))
+    for request in requests:
+      self.assertFalse(self._publish(request))
+
   def test_approval_expires(self):
     request = self._application()
     self.assertTrue(self._request(request))

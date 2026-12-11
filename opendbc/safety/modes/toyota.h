@@ -441,7 +441,7 @@ static bool toyota_tss3_request_fragment(const CANPacket_t *msg, const Longitudi
         toyota_tss3_approved[toyota_tss3_approved_idx][i] = toyota_tss3_request[i];
       }
       toyota_tss3_approved_ts[toyota_tss3_approved_idx] = now;
-      toyota_tss3_approved_valid[toyota_tss3_approved_idx] = true;
+      toyota_tss3_approved_valid |= (uint8_t)(1U << toyota_tss3_approved_idx);
       toyota_tss3_approved_idx = (toyota_tss3_approved_idx + 1U) % TOYOTA_TSS3_APPROVED_LEN;
     }
   }
@@ -452,14 +452,14 @@ static bool toyota_tss3_publish_approved(const CANPacket_t *msg, uint32_t now) {
   // each approved request can be published once
   bool approved = false;
   for (uint8_t j = 0U; j < TOYOTA_TSS3_APPROVED_LEN; j++) {
-    bool match = !approved && toyota_tss3_approved_valid[j] &&
+    bool match = !approved && (((toyota_tss3_approved_valid >> j) & 1U) != 0U) &&
                  (safety_get_ts_elapsed(now, toyota_tss3_approved_ts[j]) <= TOYOTA_TSS3_08A_TIMEOUT_US);
     for (uint8_t i = 0U; i < TOYOTA_TSS3_08A_LEN; i++) {
       match = match && (msg->data[i] == toyota_tss3_approved[j][i]);
     }
     if (match) {
       approved = true;
-      toyota_tss3_approved_valid[j] = false;
+      toyota_tss3_approved_valid &= (uint8_t)~(1U << j);
     }
   }
   return approved;
@@ -820,9 +820,7 @@ static safety_config toyota_init(uint16_t param) {
   toyota_tss3_request_next_fragment = 0U;
   toyota_tss3_last_request_ts = 0U;
   toyota_tss3_approved_idx = 0U;
-  for (uint8_t i = 0U; i < TOYOTA_TSS3_APPROVED_LEN; i++) {
-    toyota_tss3_approved_valid[i] = false;
-  }
+  toyota_tss3_approved_valid = 0U;
   toyota_tss3_stock_08a_last_ts = 0U;
   toyota_tss3_stock_08a_idx = 0U;
   toyota_tss3_stock_08a_cnt = 0U;
