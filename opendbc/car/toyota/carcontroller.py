@@ -14,6 +14,7 @@ from opendbc.car.toyota.tss3 import TSS3_CHASSIS_BUS, TSS3_SOURCE_BUS, SignerTra
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.can import CANPacker
 
+from opendbc.sunnypilot.car.toyota.enhanced_bsm import EnhancedBsmCarController
 from opendbc.sunnypilot.car.toyota.gas_interceptor import GasInterceptorCarController
 from opendbc.sunnypilot.car.toyota.icbm import IntelligentCruiseButtonManagementInterface
 from opendbc.sunnypilot.car.toyota.values import ToyotaFlagsSP, TSS2_SMOOTH_KI
@@ -100,6 +101,7 @@ class CarController(CarControllerBase, GasInterceptorCarController, IntelligentC
                                     signer_bus=control_bus, publication_bus=control_bus)
       # Vehicle model used for lateral limiting
       self.VM = VehicleModel(get_safety_CP())
+    self.enhanced_bsm = EnhancedBsmCarController()
 
   def update_tss3(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
@@ -394,6 +396,9 @@ class CarController(CarControllerBase, GasInterceptorCarController, IntelligentC
     # keep radar disabled
     if self.frame % 20 == 0 and self.CP.flags & ToyotaFlags.DISABLE_RADAR.value:
       can_sends.append(make_tester_present_msg(0x750, 0, 0xF))
+
+    if self.CP_SP.flags & ToyotaFlagsSP.ENHANCED_BSM:
+      can_sends.extend(self.enhanced_bsm.update(CS, self.frame))
 
     new_actuators = actuators.as_builder()
     new_actuators.torque = apply_torque / self.params.STEER_MAX
