@@ -3803,6 +3803,16 @@
     ],
     "package": "All"
   },
+  "Toyota Camry Hybrid 2026": {
+    "platform": "TOYOTA_CAMRY_TSS3",
+    "make": "Toyota",
+    "brand": "toyota",
+    "model": "Camry Hybrid",
+    "year": [
+      "2026"
+    ],
+    "package": "All"
+  },
   "Toyota Corolla 2017-19": {
     "platform": "TOYOTA_COROLLA",
     "make": "Toyota",
@@ -3824,6 +3834,16 @@
       "2020",
       "2021",
       "2022"
+    ],
+    "package": "All"
+  },
+  "Toyota Corolla 2023": {
+    "platform": "TOYOTA_COROLLA_TSS3",
+    "make": "Toyota",
+    "brand": "toyota",
+    "model": "Corolla",
+    "year": [
+      "2023"
     ],
     "package": "All"
   },
@@ -3877,6 +3897,16 @@
     ],
     "package": "All"
   },
+  "Toyota Corolla Hybrid 2025": {
+    "platform": "TOYOTA_COROLLA_TSS3",
+    "make": "Toyota",
+    "brand": "toyota",
+    "model": "Corolla Hybrid",
+    "year": [
+      "2025"
+    ],
+    "package": "All"
+  },
   "Toyota Corolla Hybrid (South America only) 2020-23": {
     "platform": "TOYOTA_COROLLA_TSS2",
     "make": "Toyota",
@@ -3887,6 +3917,16 @@
       "2021",
       "2022",
       "2023"
+    ],
+    "package": "All"
+  },
+  "Toyota Crown Hybrid 2024": {
+    "platform": "TOYOTA_CROWN_TSS3",
+    "make": "Toyota",
+    "brand": "toyota",
+    "model": "Crown Hybrid",
+    "year": [
+      "2024"
     ],
     "package": "All"
   },

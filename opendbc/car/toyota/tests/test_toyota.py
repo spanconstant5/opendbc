@@ -616,7 +616,7 @@ class TestToyotaTSS3CarInterface(unittest.TestCase):
       (structs.IntelligentCruiseButtonManagement.SendButtonState.increase, 3, 0x80, 6, 0x80),
       (structs.IntelligentCruiseButtonManagement.SendButtonState.decrease, 4, 0x80, 7, 0x40),
     ):
-      with self.subTest(button=button):
+      with self.subTest(button=str(button)):
         expected = bytearray(TSS3_MSGS[0x0FE])
         expected[set_byte] |= set_mask
         expected[clear_byte] &= ~clear_mask
