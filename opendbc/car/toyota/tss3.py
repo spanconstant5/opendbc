@@ -157,7 +157,8 @@ class SignerTransport:
             carlog.info(f"Toyota TSS3 signer available: probe seq={seq} status=0 latency_ms={latency_ns // 1_000_000} unavail_dwell_ms={unavail_ms}")
         else:
           responses_in_window = self._responses_total - self._probe_tx_resp_baseline
-          carlog.info(f"Toyota TSS3 signer probe miss: seq={seq} status={int(response['STATUS'])} latency_ms={latency_ns // 1_000_000} responses_in_window={responses_in_window}")
+          carlog.info(f"Toyota TSS3 signer probe miss: seq={seq} status={int(response['STATUS'])} " +
+                      f"latency_ms={latency_ns // 1_000_000} responses_in_window={responses_in_window}")
           self._record_probe_miss(now_ns)
         continue
       if seq not in self.pending:
@@ -214,7 +215,8 @@ class SignerTransport:
       # else or with a sequence we did not expect, which rules out a wire/bus-level drop.
       responses_in_window = self._responses_total - self._probe_tx_resp_baseline
       elapsed_ms = (now_ns - self.last_probe_ns) // 1_000_000
-      carlog.info(f"Toyota TSS3 signer probe timeout: seq={self.probe_sequence} elapsed_ms={elapsed_ms} responses_in_window={responses_in_window} canValid={CS.out.canValid}")
+      carlog.info(f"Toyota TSS3 signer probe timeout: seq={self.probe_sequence} elapsed_ms={elapsed_ms} " +
+                  f"responses_in_window={responses_in_window} canValid={CS.out.canValid}")
       self.probe_sequence = None
       self._record_probe_miss(now_ns)
     return sends
