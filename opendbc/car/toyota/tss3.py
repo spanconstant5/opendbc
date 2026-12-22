@@ -22,12 +22,22 @@ SIGNER_SEQUENCE_MAX = 0xFF
 # more only add latency between computing a request and publishing it.
 SIGNER_MAX_PENDING = 4
 SIGNER_TIMEOUT_NS = 150_000_000
+# One request is signed and one published per frame, so signed requests that pile up behind a late response would wait
+# in the queue for good (22 ms p50, 41 ms p99 on the 12-15 drives). Skip signing for a frame when this many are waiting.
+SIGNER_MAX_WAITING = 2
 REQUEST_INTERVAL_NS = int(DT_CTRL * 1e9)
 
 # The VMC in the brake ECU sets CONTROL_RESULT.REQUEST_LOSS ~90 ms after the last valid CONTROL_REQUEST and latches
 # a cruise fault until restart if it persists for ~1 s. Panda forwards the FRC's CONTROL_REQUEST again if openpilot's
 # stops for 100 ms, and it restarts the angle rate limit from the measured angle after a 100 ms gap in requests.
 CONTROL_REQUEST_TIMEOUT_NS = 100_000_000
+
+# The SecOC freshness epoch steps every 300 ms, and requests signed just before a step are outdated once it happens.
+# On the 12-15 drives they were 11% of our CONTROL_REQUESTs, and the EPS refused about as many (LATERAL_RESULT_ID 0)
+# against 0.1% with the FRC. Drop them after a step, but only while the last publication is recent: the FRC itself
+# sends one every ~28 ms, and an epoch we track wrongly must not get near CONTROL_REQUEST_TIMEOUT_NS.
+EPOCH_STEP_WINDOW_NS = 100_000_000
+MAX_DROP_GAP_NS = 30_000_000
 
 # While disengaged nothing is being signed, so the signing path is re-checked with a periodic
 # probe instead. Probe several times a second (not the old 1 Hz) so availability tracks reality
@@ -77,6 +87,30 @@ class SignerTransport:
     self.last_probe_ns = 0
     self.probe_misses = 0
     self.immediate_probe_requested = False
+    self.epoch: int | None = None  # the low bits of the freshness reset counter
+    self.epoch_step_ns = 0  # when the current epoch started, 0 if its start was not seen
+    self.outdated_dropped = 0
+
+  def _update_epoch(self, reset_counter: int | None, now_ns: int) -> None:
+    if reset_counter is None or reset_counter & 0x3 == self.epoch:
+      return
+    epoch = reset_counter & 0x3
+    stepped = self.epoch is not None and epoch == (self.epoch + 1) & 0x3
+    self.epoch, self.epoch_step_ns = epoch, now_ns if stepped else 0
+
+  def _drop_outdated(self, now_ns: int) -> None:
+    if self.epoch is None or not self.epoch_step_ns or now_ns - self.epoch_step_ns >= EPOCH_STEP_WINDOW_NS:
+      return
+    # requests are signed in order, so the outdated ones are at the head
+    while now_ns - (self.last_publish_ns or self.started_ns) < MAX_DROP_GAP_NS:
+      request = next(iter(self.pending.values()), None)
+      if request is None or request.trailer is None or int(request.trailer["RESET_FLAG"]) != (self.epoch - 1) & 0x3:
+        break
+      self.pending.popitem(last=False)
+      self.outdated_dropped += 1
+      if self.last_publish_sequence is not None:
+        # its slot has passed, the next request does not have to wait like after a lost response
+        self.last_publish_sequence = request.values["REQUEST_SEQUENCE"]
 
   def _release(self, sends: list[CanData], reason: str | None = None) -> None:
     if reason is not None:
@@ -93,6 +127,7 @@ class SignerTransport:
     """Process the signer responses and panda rejections from this frame's CAN."""
     sends: list[CanData] = []
     self.request_rejected |= CS.tss3_signer_request_rejected
+    self._update_epoch(CS.tss3_secoc_reset_counter, now_ns)
     if enabled:
       self.probe_sequence = None
     if CS.tss3_control_request_rejected and self.active:
@@ -151,6 +186,7 @@ class SignerTransport:
       # while disengaged. Treat the latter as diagnostic silence, not an active signer loss.
       self.probe_misses += 1
       self.probe_sequence = None
+    self._drop_outdated(now_ns)
     return sends
 
   def probe(self, CS, angle_deg: float, now_ns: int) -> list[CanData]:
@@ -199,7 +235,9 @@ class SignerTransport:
     """Whether send() will sign a new request this frame."""
     if not enabled or not CS.out.canValid:
       return False
-    return len(self.pending) - int(self._publish_ready(now_ns)) < SIGNER_MAX_PENDING
+    publishing = int(self._publish_ready(now_ns))
+    waiting = sum(request.trailer is not None for request in self.pending.values()) - publishing
+    return len(self.pending) - publishing < SIGNER_MAX_PENDING and waiting < SIGNER_MAX_WAITING
 
   def send(self, CS, enabled: bool, lat_active: bool, angle_deg: float, long_active: bool, accel: float, now_ns: int) -> list[CanData]:
     """Publish the next signed request and sign the latest one, call after receive()."""
@@ -208,6 +246,7 @@ class SignerTransport:
       return sends
     if self.started_ns == 0:
       self.started_ns = now_ns
+    request_due = self.request_due(CS, enabled, now_ns)
 
     # publish at most one signed request per frame
     if self._publish_ready(now_ns):
@@ -220,7 +259,7 @@ class SignerTransport:
       self.last_publish_sequence = request.values["REQUEST_SEQUENCE"]
 
     # then sign the latest request
-    if len(self.pending) < SIGNER_MAX_PENDING:
+    if request_due:
       stock_request = CS.tss3_stock_control_request if self.stock_longitudinal else None
       values = toyotacan.create_tss3_control_request_values(
         stock_request, lat_active, target_angle_deg_to_raw(angle_deg), long_active, accel, CS.out.vCruise, self.next_request_sequence

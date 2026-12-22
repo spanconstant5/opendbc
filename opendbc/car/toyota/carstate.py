@@ -69,6 +69,7 @@ class CarState(CarStateBase, CarStateExt):
     self.tss3_signer_control_active = False
     self.tss3_signer_request_rejected = False
     self.tss3_control_request_rejected = False
+    self.tss3_secoc_reset_counter = None
     self.tss3_request_loss_frames = 0
     self.tss3_acc_faulted = False
 
@@ -94,6 +95,8 @@ class CarState(CarStateBase, CarStateExt):
     responses = cp.vl_all["SIGNER_RESPONSE"]
     self.tss3_signer_responses = [{sig: vals[i] for sig, vals in responses.items()} for i in range(len(responses["SIGNER_SEQUENCE"]))]
     self.tss3_stock_control_request = copy.copy(cp_cam.vl["CONTROL_REQUEST"])
+    if cp_cam.vl_all["SECOC_SYNCHRONIZATION"]["RESET_CNT"]:
+      self.tss3_secoc_reset_counter = int(cp_cam.vl["SECOC_SYNCHRONIZATION"]["RESET_CNT"])
     # panda checks the request on the last fragment
     self.tss3_signer_request_rejected = any(int(header) >> 4 == 0xB for header in cp_signer_rejected.vl_all["SIGNER_REQUEST"]["HEADER"])
     self.tss3_control_request_rejected = len(cp_control_rejected.vl_all["CONTROL_REQUEST"]["REQUEST_SEQUENCE"]) > 0
@@ -398,6 +401,7 @@ class CarState(CarStateBase, CarStateExt):
       ("LKAS_HUD", 1),
       ("PCS_HUD", 5),
       ("RSA1", float('nan')),
+      ("SECOC_SYNCHRONIZATION", float('nan')),
     ]
     corolla_bsm = CP.carFingerprint == CAR.TOYOTA_COROLLA_TSS3 and bool(CP.flags & ToyotaFlags.HAS_BSM)
     if CP.flags & ToyotaFlags.HAS_BSM and not corolla_bsm:
