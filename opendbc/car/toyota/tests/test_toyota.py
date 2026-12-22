@@ -12,8 +12,8 @@ from opendbc.sunnypilot.car.interfaces import has_bsm
 from opendbc.car.toyota.radar_interface import TSS3_DIST_INVALID, TSS3_GEOMETRY_MSGS, TSS3_SLOTS, RadarInterface
 from opendbc.sunnypilot.car.toyota.icbm import create_tss3_cruise_button_command
 from opendbc.car.toyota.toyotacan import toyota_checksum
-from opendbc.car.toyota.tss3 import PROBE_INTERVAL_NS, SIGNER_MAX_PENDING, SIGNER_TIMEOUT_NS, TSS3_AUX_BUS, TSS3_CHASSIS_BUS, TSS3_SOURCE_BUS, \
-                                    SignerTransport
+from opendbc.car.toyota.tss3 import MAX_DROP_GAP_NS, PROBE_INTERVAL_NS, SIGNER_MAX_PENDING, SIGNER_TIMEOUT_NS, \
+                                    TSS3_AUX_BUS, TSS3_CHASSIS_BUS, TSS3_SOURCE_BUS, SignerTransport
 from opendbc.car.toyota.values import CAR, DBC, CarControllerParams, ToyotaFlags, ToyotaSafetyFlags, FW_QUERY_CONFIG, \
                                                   PLATFORM_CODE_ECUS, FUZZY_EXCLUDED_PLATFORMS, get_platform_codes, match_fw_to_car_fuzzy
 from opendbc.testing import fuzzy_test, parameterized_class
@@ -90,14 +90,14 @@ def tss3_control(angle=0.0, active=True, accel=0.0, long_active=False, enabled=T
   return cc.as_reader()
 
 
-def signer_state(responses=(), stock=None, can_valid=True, request_rejected=False, control_request_rejected=False):
+def signer_state(responses=(), stock=None, can_valid=True, request_rejected=False, control_request_rejected=False, reset_counter=None):
   return SimpleNamespace(out=SimpleNamespace(canValid=can_valid, vCruise=70.0), tss3_signer_responses=list(responses),
                          tss3_stock_control_request=stock, tss3_signer_request_rejected=request_rejected,
-                         tss3_control_request_rejected=control_request_rejected)
+                         tss3_control_request_rejected=control_request_rejected, tss3_secoc_reset_counter=reset_counter)
 
 
-def signer_response(seq, status=0):
-  return {"SERVICE_ID": 0xC9, "SIGNER_SEQUENCE": seq, "STATUS": status, "SIGNER_SEQUENCE_INVERTED": seq ^ 0xFF, **SIGNER_TRAILER}
+def signer_response(seq, status=0, epoch=SIGNER_TRAILER["RESET_FLAG"]):
+  return {"SERVICE_ID": 0xC9, "SIGNER_SEQUENCE": seq, "STATUS": status, "SIGNER_SEQUENCE_INVERTED": seq ^ 0xFF, **SIGNER_TRAILER, "RESET_FLAG": epoch}
 
 
 def signer_requests(sends):
@@ -684,6 +684,54 @@ class TestToyotaTSS3SignerTransport(unittest.TestCase):
     sends += self.signer.send(CS, enabled, True, angle, True, accel, self.t)
     self.t += 10 * MS
     return sends
+
+  def test_signed_requests_do_not_pile_up(self):
+    # the responses to the first four requests come at once, the rest in the next frame
+    for _ in range(4):
+      self.step()
+    published = [published_requests(self.step(signer_state([signer_response(seq) for seq in range(1, 5)])))]
+    for _ in range(30):
+      published.append(published_requests(self.step(signer_state([signer_response(seq) for seq, r in self.signer.pending.items() if r.trailer is None]))))
+    # still one publication per frame with no sequence skipped, the queue drains by signing less
+    self.assertTrue(all(len(p) == 1 for p in published))
+    self.assertEqual([p[0][26] & 0x3F for p in published], list(range(31)))
+    self.assertLessEqual(len(self.signer.pending), 3)
+
+  def test_outdated_requests_are_dropped_after_an_epoch_step(self):
+    old = SIGNER_TRAILER["RESET_FLAG"]
+    new = (old + 1) & 3
+    for _ in range(4):
+      self.step(signer_state(reset_counter=16 + old))
+    self.assertEqual(len(published_requests(self.step(signer_state([signer_response(1)], reset_counter=16 + old)))), 1)
+    self.assertEqual(published_requests(self.step(signer_state([signer_response(2)], reset_counter=17 + old))), [])
+    self.assertEqual(self.signer.outdated_dropped, 1)
+    # the first request of the new epoch goes out right away
+    sends = published_requests(self.step(signer_state([signer_response(3), signer_response(4, epoch=new)], reset_counter=17 + old)))
+    self.assertEqual([dat[26] & 0x3F for dat in sends], [3])
+    self.assertEqual(self.signer.outdated_dropped, 2)
+
+  def test_outdated_drops_never_starve_control_request(self):
+    # a signer that stays on the old epoch: publications must keep coming well within panda's timeout
+    old = SIGNER_TRAILER["RESET_FLAG"]
+    last, gaps = None, []
+    for i in range(200):
+      CS = signer_state([signer_response(seq) for seq, r in self.signer.pending.items() if r.trailer is None], reset_counter=16 + old + (i >= 20))
+      now = self.t
+      if published_requests(self.step(CS)):
+        gaps += [now - last] if last is not None else []
+        last = now
+    self.assertGreater(self.signer.outdated_dropped, 0)
+    self.assertLessEqual(max(gaps), MAX_DROP_GAP_NS)
+
+  def test_nothing_is_dropped_without_a_seen_epoch_step(self):
+    old = SIGNER_TRAILER["RESET_FLAG"]
+    for counters in ((None, None), (17 + old, 17 + old), (18 + old, 17 + old), (19 + old, 17 + old)):
+      with self.subTest(counters):
+        self.setUp()
+        self.step(signer_state(reset_counter=counters[0]))
+        self.step(signer_state(reset_counter=counters[1]))
+        self.assertEqual(len(published_requests(self.step(signer_state([signer_response(1)], reset_counter=counters[1])))), 1)
+        self.assertEqual(self.signer.outdated_dropped, 0)
 
   def test_disengaged_probe_misses_do_not_revoke_proven_health(self):
     # A good probe marks the signer available.
